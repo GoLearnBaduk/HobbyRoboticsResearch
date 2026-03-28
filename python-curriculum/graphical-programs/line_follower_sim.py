@@ -587,16 +587,139 @@ class BracketSearchAlgorithm(Algorithm):
         }
 
 
-class BracketSearchV2Algorithm(BracketSearchAlgorithm):
+class BracketSearchV2Algorithm(Algorithm):
     """
-    Bracket Search V2 — experimental copy for iterating on fixes.
+    Bracket Search V2 — adaptive bidirectional search.
 
-    Starts as an exact copy of BracketSearchAlgorithm.
-    Make changes here to experiment without breaking the original.
+    Same crossing-time re-center idea as V1, but with a smarter search
+    strategy when the line isn't found quickly.
+
+    States:
+      FORWARD     — driving straight while sensor sees black
+      SEARCHING   — lost the line; turn right for window W ms looking for black.
+                    If found → CROSSING.
+                    If W expires without black → flip direction, double window, try again.
+                    Always starts searching RIGHT. Alternates R/L with doubling window.
+      CROSSING    — found black; keep turning same direction, timer running.
+                    When white appears again → T = crossing time → RECENTERING.
+      RECENTERING — turn opposite for T/2. If white seen → overshot → back to SEARCHING.
+                    When T/2 expires → FORWARD.
+
+    Search windows: W, 2W, 4W, 8W... alternating R, L, R, L...
+    Always resets to right-first on next line loss.
     """
     NAME        = "Bracket Search V2"
-    DESCRIPTION = "Experimental version of Bracket Search for testing fixes."
-    CONCEPT     = "State machine — uses crossing time to estimate line center (V2)."
+    DESCRIPTION = "Adaptive search: doubles window and alternates direction until line found."
+    CONCEPT     = "State machine with exponential backoff search — handles either-side drift."
+
+    FORWARD     = "forward"
+    SEARCHING   = "searching"
+    CROSSING    = "crossing"
+    RECENTERING = "recentering"
+
+    INITIAL_WINDOW_MS = 200   # first search window in milliseconds
+
+    def __init__(self):
+        super().__init__()
+        self.params = {
+            'Speed':      {'value': 28,  'min': 5,  'max': 60,  'step': 5},
+            'Turn Power': {'value': 40,  'min': 10, 'max': 100, 'step': 5},
+            'Init Window':{'value': 200, 'min': 50, 'max': 500, 'step': 25},
+        }
+
+    def reset(self):
+        self._state        = self.FORWARD
+        self._search_dir   = 1      # +1 = right, -1 = left; always start right
+        self._window_ms    = 0.0    # current search window size
+        self._elapsed_ms   = 0.0    # time spent turning in current search leg
+        self._crossing_ms  = 0.0    # time spent crossing the line
+        self._recenter_ms  = 0.0    # time spent recentering
+        self._half_time    = 0.0    # T/2 target
+
+    def step(self, color_sensor, motor_pair):
+        light    = color_sensor.get_reflected_light_intensity()
+        is_white = light > 70
+        is_black = light < 30
+
+        speed    = self.params['Speed']['value']
+        turn     = self.params['Turn Power']['value']
+        init_w   = self.params['Init Window']['value']
+        dt_ms    = TICK_MS
+
+        prev_state = self._state
+
+        # ── FORWARD ───────────────────────────────────────────────────────────
+        if self._state == self.FORWARD:
+            if not is_white:
+                motor_pair.move(0, speed)
+            else:
+                # Lost the line — stop, reset search to right-first
+                motor_pair.stop()
+                self._state      = self.SEARCHING
+                self._search_dir = 1          # always start right
+                self._window_ms  = init_w     # first window
+                self._elapsed_ms = 0.0
+
+        # ── SEARCHING ─────────────────────────────────────────────────────────
+        elif self._state == self.SEARCHING:
+            self._elapsed_ms += dt_ms
+            if is_black:
+                # Found the line — reset timer and start crossing measurement
+                self._crossing_ms = 0.0
+                self._state       = self.CROSSING
+                motor_pair.move(int(turn * self._search_dir), 0)  # keep same direction
+            elif self._elapsed_ms >= self._window_ms:
+                # Window expired without finding black — flip direction, double window
+                self._search_dir *= -1
+                self._window_ms  *= 2
+                self._elapsed_ms  = 0.0
+                motor_pair.move(int(turn * self._search_dir), 0)
+            else:
+                motor_pair.move(int(turn * self._search_dir), 0)
+
+        # ── CROSSING ──────────────────────────────────────────────────────────
+        elif self._state == self.CROSSING:
+            self._crossing_ms += dt_ms
+            if is_white:
+                # Crossed the full line — T/2 centers us
+                self._half_time   = self._crossing_ms / 2.0
+                self._recenter_ms = 0.0
+                self._state       = self.RECENTERING
+                motor_pair.move(-int(turn * self._search_dir), 0)  # opposite direction
+            else:
+                motor_pair.move(int(turn * self._search_dir), 0)   # keep crossing
+
+        # ── RECENTERING ───────────────────────────────────────────────────────
+        elif self._state == self.RECENTERING:
+            self._recenter_ms += dt_ms
+            if is_white:
+                # Overshot — went off the other side; restart search right-first
+                motor_pair.stop()
+                self._state      = self.SEARCHING
+                self._search_dir = 1
+                self._window_ms  = init_w
+                self._elapsed_ms = 0.0
+            elif self._recenter_ms >= self._half_time:
+                # Done — resume forward
+                self._state = self.FORWARD
+                motor_pair.move(0, speed)
+            else:
+                motor_pair.move(-int(turn * self._search_dir), 0)
+
+        if self._state != prev_state:
+            print(f"[V2] {prev_state} → {self._state}  "
+                  f"light={light}  dir={'R' if self._search_dir>0 else 'L'}  "
+                  f"win={self._window_ms:.0f}ms  cross={self._crossing_ms:.0f}ms  "
+                  f"half={self._half_time:.0f}ms")
+
+        return {
+            'state':   self._state,
+            'dir':     'R' if self._search_dir > 0 else 'L',
+            'light':   light,
+            'window':  f"{self._window_ms:.0f}ms",
+            'cross':   f"{self._crossing_ms:.0f}ms",
+            'half':    f"{self._half_time:.0f}ms",
+        }
 
 
 # ── Algorithm Registry ─────────────────────────────────────────────────────────
