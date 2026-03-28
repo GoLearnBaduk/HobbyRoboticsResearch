@@ -29,10 +29,10 @@ import math
 CANVAS_W     = 820       # simulation canvas width  (pixels)
 CANVAS_H     = 540       # simulation canvas height (pixels)
 LINE_WIDTH   = 20        # width of the black line  (pixels)
-SENSOR_OFFSET = 14       # how far ahead of center the sensor sits (pixels)
-ROBOT_W      = 18        # robot body width  (pixels)
-ROBOT_H      = 28        # robot body length (pixels)
-WHEEL_BASE   = 14        # pixel distance between wheels (affects turn radius)
+SENSOR_OFFSET = 22       # how far ahead of center the sensor sits (pixels)
+ROBOT_W      = 30        # robot body width  (pixels)
+ROBOT_H      = 44        # robot body length (pixels)
+WHEEL_BASE   = 28        # pixel distance between wheels (affects turn radius)
 TICK_MS      = 33        # milliseconds per frame (~30 fps)
 BASE_SPEED   = 28        # default forward speed passed to algorithms
 
