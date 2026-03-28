@@ -299,35 +299,6 @@ class Algorithm:
         raise NotImplementedError
 
 
-class BangBangAlgorithm(Algorithm):
-    """
-    The simplest possible algorithm: if you see black, turn one way;
-    if you see white, turn the other. Like flipping a light switch on and off.
-
-    This works but causes the robot to zigzag (oscillate) along the line.
-    Watch how it wobbles — that's the core problem Bang-Bang control can't solve.
-    """
-    NAME        = "Bang-Bang (On/Off)"
-    DESCRIPTION = "Simplest control: turn hard left or hard right based on color."
-    CONCEPT     = "Binary/threshold control — teaches why smooth correction matters."
-
-    def __init__(self):
-        super().__init__()
-        self.params = {
-            'Turn Power': {'value': 50, 'min': 10, 'max': 100, 'step': 5},
-            'Speed':      {'value': BASE_SPEED, 'min': 5, 'max': 60, 'step': 5},
-        }
-
-    def step(self, color_sensor, motor_pair):
-        turn  = self.params['Turn Power']['value']
-        speed = self.params['Speed']['value']
-        color = color_sensor.get_color()
-        if color == 'black':
-            motor_pair.move(-turn, speed)   # on the line → steer left to find the edge
-        else:
-            motor_pair.move(turn, speed)    # off the line → steer right to find it
-        return {'color': color, 'steering': -turn if color == 'black' else turn}
-
 
 class ProportionalAlgorithm(Algorithm):
     """
@@ -361,112 +332,6 @@ class ProportionalAlgorithm(Algorithm):
         steering = max(-100, min(100, steering))
         motor_pair.move(steering, speed)
         return {'light': light, 'error': round(error, 1), 'steering': round(steering, 1)}
-
-
-class PDAlgorithm(Algorithm):
-    """
-    PD (Proportional + Derivative) control adds a "derivative" term that looks at
-    how quickly the error is changing. If the error is shrinking fast, back off the
-    correction — this prevents overshooting and oscillating.
-
-    Steering = Kp × Error + Kd × (Error - LastError)
-
-    The Kd term is like the shock absorber on a car suspension.
-    Try setting Kd=0 to see just the P term, then gradually increase it.
-    """
-    NAME        = "PD Control"
-    DESCRIPTION = "Adds a derivative term to dampen oscillation."
-    CONCEPT     = "PD control — introduces the 'D' in PID."
-
-    def __init__(self):
-        super().__init__()
-        self.params = {
-            'Kp':    {'value': 0.9, 'min': 0.1, 'max': 3.0,  'step': 0.1},
-            'Kd':    {'value': 0.4, 'min': 0.0, 'max': 2.0,  'step': 0.05},
-            'Speed': {'value': BASE_SPEED, 'min': 5, 'max': 60, 'step': 5},
-        }
-        self._last_error = 0.0
-
-    def reset(self):
-        self._last_error = 0.0
-
-    def step(self, color_sensor, motor_pair):
-        Kp    = self.params['Kp']['value']
-        Kd    = self.params['Kd']['value']
-        speed = self.params['Speed']['value']
-        light      = color_sensor.get_reflected_light_intensity()
-        error      = light - 50
-        derivative = error - self._last_error
-        steering   = Kp * error + Kd * derivative
-        steering   = max(-100, min(100, steering))
-        self._last_error = error
-        motor_pair.move(steering, speed)
-        return {
-            'light':      light,
-            'error':      round(error, 1),
-            'derivative': round(derivative, 1),
-            'steering':   round(steering, 1),
-        }
-
-
-class CenterFollowAlgorithm(Algorithm):
-    """
-    Instead of following the edge of the line, this algorithm tries to stay
-    in the CENTER of the line. It samples two points — one slightly left and
-    one slightly right of the sensor — and steers toward whichever side is darker.
-
-    This is closer to how professional line-following robots work.
-    It requires two virtual sensor readings per tick.
-    """
-    NAME        = "Center-Follow (Dual Sample)"
-    DESCRIPTION = "Uses two offset samples to find and follow the line center."
-    CONCEPT     = "Multi-sensor fusion and center-seeking control."
-
-    def __init__(self):
-        super().__init__()
-        self.params = {
-            'Kp':     {'value': 1.0, 'min': 0.1, 'max': 3.0, 'step': 0.1},
-            'Offset': {'value': 10,  'min': 2,   'max': 20,  'step': 1},
-            'Speed':  {'value': BASE_SPEED, 'min': 5, 'max': 60, 'step': 5},
-        }
-
-    def step(self, color_sensor, motor_pair):
-        Kp     = self.params['Kp']['value']
-        offset = int(self.params['Offset']['value'])
-        speed  = self.params['Speed']['value']
-
-        # Read two lateral points around the sensor position
-        r   = color_sensor._robot
-        rad = math.radians(r.heading)
-
-        # Perpendicular direction (90° from heading)
-        perp_x = -math.sin(rad)
-        perp_y =  math.cos(rad)
-
-        # Base sensor position
-        sx, sy = color_sensor._sensor_xy()
-
-        # Left sample
-        lx = max(0, min(CANVAS_W - 1, int(sx + perp_x * offset)))
-        ly = max(0, min(CANVAS_H - 1, int(sy + perp_y * offset)))
-        left_val = color_sensor._floor_map[ly * CANVAS_W + lx] / 255 * 100
-
-        # Right sample
-        rx2 = max(0, min(CANVAS_W - 1, int(sx - perp_x * offset)))
-        ry2 = max(0, min(CANVAS_H - 1, int(sy - perp_y * offset)))
-        right_val = color_sensor._floor_map[ry2 * CANVAS_W + rx2] / 255 * 100
-
-        # Error: difference between left and right (both should be equal if centered)
-        error    = right_val - left_val   # positive = more line on right → steer right
-        steering = Kp * error
-        steering = max(-100, min(100, steering))
-        motor_pair.move(steering, speed)
-        return {
-            'left':     round(left_val, 1),
-            'right':    round(right_val, 1),
-            'error':    round(error, 1),
-            'steering': round(steering, 1),
-        }
 
 
 class BracketSearchAlgorithm(Algorithm):
@@ -727,10 +592,7 @@ class BracketSearchV2Algorithm(Algorithm):
 ALGORITHM_REGISTRY = [
     BracketSearchAlgorithm,
     BracketSearchV2Algorithm,
-    BangBangAlgorithm,
     ProportionalAlgorithm,
-    PDAlgorithm,
-    CenterFollowAlgorithm,
 ]
 
 
@@ -854,11 +716,14 @@ class App:
         bottom = tk.Frame(self.root)
         bottom.grid(row=1, column=1, sticky="ew", padx=(4, 8), pady=(0, 8))
 
-        self._toggle_btn = tk.Button(bottom, text="▶  Start", width=12, pady=6,
-                                      command=self._toggle)
-        self._toggle_btn.grid(row=0, column=0, padx=6)
-        tk.Button(bottom, text="↺  Reset", width=12, pady=6,
-                  command=self._reset).grid(row=0, column=1, padx=6)
+        self._toggle_btn = tk.Button(bottom, text="▶  Start", width=14, pady=10,
+                                      padx=10)
+        self._toggle_btn.grid(row=0, column=0, padx=8)
+        self._toggle_btn.bind("<Button-1>", lambda e: self._toggle())
+
+        reset_btn = tk.Button(bottom, text="↺  Reset", width=14, pady=10, padx=10)
+        reset_btn.grid(row=0, column=1, padx=8)
+        reset_btn.bind("<Button-1>", lambda e: self._reset())
 
         tk.Label(bottom, text="  Path:").grid(row=0, column=2)
         tk.Radiobutton(bottom, text="Oval", variable=self._path_type,
