@@ -26,8 +26,8 @@ from tkinter import font as tkfont
 import math
 
 # ── Configuration ─────────────────────────────────────────────────────────────
-CANVAS_W     = 820       # simulation canvas width  (pixels)
-CANVAS_H     = 540       # simulation canvas height (pixels)
+CANVAS_W     = 900       # simulation canvas width  (pixels)
+CANVAS_H     = 600       # simulation canvas height (pixels)
 LINE_WIDTH   = 20        # width of the black line  (pixels)
 SENSOR_OFFSET = 22       # how far ahead of center the sensor sits (pixels)
 ROBOT_W      = 30        # robot body width  (pixels)
@@ -641,6 +641,11 @@ class App:
         self._robot_poly = None   # canvas polygon item id
         self._sensor_dot = None   # canvas oval item id
 
+        # Allow column 0 (canvas) to expand horizontally, row 0 (main area) vertically
+        self.root.columnconfigure(0, weight=3)
+        self.root.columnconfigure(1, weight=1)
+        self.root.rowconfigure(0, weight=1)
+
         self._build_ui()
         self._reset()
 
@@ -655,53 +660,58 @@ class App:
             self.root, width=CANVAS_W, height=CANVAS_H,
             bg="white", cursor="crosshair"
         )
-        self._canvas.grid(row=0, column=0, rowspan=2, padx=(8, 4), pady=8)
+        self._canvas.grid(row=0, column=0, rowspan=2, padx=(8, 4), pady=8, sticky="nsew")
 
         # ── Right panel ───────────────────────────────────────────────────────
-        right = tk.Frame(self.root, width=340)
+        right = tk.Frame(self.root, width=380)
         right.grid(row=0, column=1, sticky="nsew", padx=(4, 8), pady=8)
-        right.grid_propagate(False)
+        right.columnconfigure(0, weight=1)
+        right.rowconfigure(6, weight=1)   # row 6 = code frame — expands vertically
 
         # Algorithm selector
-        tk.Label(right, text="ALGORITHM", font=label_font).pack(anchor="w", pady=(0, 2))
+        tk.Label(right, text="ALGORITHM", font=label_font).grid(row=0, column=0, sticky="w", pady=(0, 2))
         self._algo_listbox = tk.Listbox(right, height=len(ALGORITHM_REGISTRY),
                                          selectmode=tk.SINGLE, exportselection=False)
         for cls in ALGORITHM_REGISTRY:
             self._algo_listbox.insert(tk.END, cls.NAME)
         self._algo_listbox.select_set(0)
-        self._algo_listbox.pack(fill="x", pady=(0, 6))
+        self._algo_listbox.grid(row=1, column=0, sticky="ew", pady=(0, 4))
         self._algo_listbox.bind("<<ListboxSelect>>", self._on_algo_change)
 
         # Concept label
         self._concept_var = tk.StringVar()
-        tk.Label(right, textvariable=self._concept_var, wraplength=320,
-                 justify="left", fg="#555555", font=("Helvetica", 8)).pack(anchor="w", pady=(0, 6))
+        tk.Label(right, textvariable=self._concept_var, wraplength=360,
+                 justify="left", fg="#555555", font=("Helvetica", 8)).grid(row=2, column=0, sticky="w", pady=(0, 4))
 
         # Parameters frame
-        tk.Label(right, text="PARAMETERS", font=label_font).pack(anchor="w")
+        tk.Label(right, text="PARAMETERS", font=label_font).grid(row=3, column=0, sticky="w")
         self._params_frame = tk.Frame(right)
-        self._params_frame.pack(fill="x", pady=(0, 6))
+        self._params_frame.grid(row=4, column=0, sticky="ew", pady=(0, 4))
+        self._params_frame.columnconfigure(0, weight=1)
 
         # HUD / debug values
-        tk.Label(right, text="SENSOR & CONTROL", font=label_font).pack(anchor="w")
+        tk.Label(right, text="SENSOR & CONTROL", font=label_font).grid(row=5, column=0, sticky="w", pady=(4, 0))
         self._hud_var = tk.StringVar(value="")
         tk.Label(right, textvariable=self._hud_var, font=mono,
                  justify="left", fg="#003399", bg="#EEF3FF",
-                 relief="sunken", padx=6, pady=4).pack(fill="x", pady=(0, 6))
+                 relief="sunken", padx=6, pady=4).grid(row=6, column=0, sticky="ew", pady=(2, 4))
 
-        # Code display
-        tk.Label(right, text="ALGORITHM CODE", font=label_font).pack(anchor="w")
+        # Code display — row 8 expands vertically
+        tk.Label(right, text="ALGORITHM CODE", font=label_font).grid(row=7, column=0, sticky="w")
         code_frame = tk.Frame(right)
-        code_frame.pack(fill="both", expand=True, pady=(0, 4))
+        code_frame.grid(row=8, column=0, sticky="nsew", pady=(2, 4))
+        right.rowconfigure(8, weight=1)
+        code_frame.columnconfigure(0, weight=1)
+        code_frame.rowconfigure(0, weight=1)
         scrollbar = tk.Scrollbar(code_frame)
-        scrollbar.pack(side="right", fill="y")
+        scrollbar.grid(row=0, column=1, sticky="ns")
         self._code_text = tk.Text(
             code_frame, font=("Courier", 11), wrap="none",
             yscrollcommand=scrollbar.set, height=14,
             state="disabled", bg="#1E1E1E", fg="#D4D4D4",
             insertbackground="#D4D4D4", selectbackground="#264F78"
         )
-        self._code_text.pack(side="left", fill="both", expand=True)
+        self._code_text.grid(row=0, column=0, sticky="nsew")
         scrollbar.config(command=self._code_text.yview)
 
         # ── Bottom controls ───────────────────────────────────────────────────
