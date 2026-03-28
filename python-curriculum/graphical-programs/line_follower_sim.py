@@ -77,10 +77,10 @@ def build_floor_ellipse():
         y = int(cy + ry * math.sin(t))
         _paint_disk(floor_map, x, y, half, LINE_GRAY)
 
-    # Robot starts at the right side of the ellipse, heading downward (90°)
-    start_x = cx + rx
-    start_y = cy
-    return floor_map, float(start_x), float(start_y), 90.0
+    # Robot starts at the top of the ellipse, heading right (0°) — tangent direction
+    start_x = cx
+    start_y = cy - ry
+    return floor_map, float(start_x), float(start_y), 0.0
 
 
 def _bezier(p0, p1, p2, p3, t):
@@ -248,13 +248,13 @@ class Robot:
         right_power = s + t * 0.5
 
         # Linear velocity (forward/backward) and angular velocity (turn rate)
-        linear  = (left_power + right_power) * 0.5 * 0.12   # scale to pixels/tick
-        angular = (right_power - left_power) / WHEEL_BASE    # radians/tick
+        linear  = (left_power + right_power) * 0.5 * 2.2    # scale to pixels/sec
+        angular = (right_power - left_power) / WHEEL_BASE * 2.2  # radians/sec
 
         rad = math.radians(self.heading)
-        self.x       += math.cos(rad) * linear * dt * 30
-        self.y       += math.sin(rad) * linear * dt * 30
-        self.heading  = (self.heading + math.degrees(angular) * dt * 30) % 360
+        self.x       += math.cos(rad) * linear * dt
+        self.y       += math.sin(rad) * linear * dt
+        self.heading  = (self.heading + math.degrees(angular) * dt) % 360
 
         # Detect if robot has wandered off canvas
         self.lost = not (0 <= self.x < CANVAS_W and 0 <= self.y < CANVAS_H)
@@ -478,20 +478,15 @@ ALGORITHM_REGISTRY = [
 
 def floor_map_to_photoimage(floor_map: bytearray) -> tk.PhotoImage:
     """Convert a grayscale bytearray to a tkinter PhotoImage (no PIL needed).
-    Uses PhotoImage.put() with rows of hex color strings — works on all platforms."""
+    Uses a pre-built lookup table and PhotoImage.put() row-by-row for speed."""
+    # Pre-build all 256 possible hex color strings once
+    _hex = [f"#{v:02x}{v:02x}{v:02x}" for v in range(256)]
+
     img = tk.PhotoImage(width=CANVAS_W, height=CANVAS_H)
-    # Build each row as a space-separated list of #rrggbb hex colors.
-    # For grayscale, r=g=b=pixel value.
-    # We batch all rows in one put() call for performance.
-    rows = []
     for y in range(CANVAS_H):
         offset = y * CANVAS_W
-        row = " ".join(
-            f"#{v:02x}{v:02x}{v:02x}"
-            for v in floor_map[offset : offset + CANVAS_W]
-        )
-        rows.append("{" + row + "}")
-    img.put(" ".join(rows))
+        row_data = "{" + " ".join(_hex[v] for v in floor_map[offset:offset + CANVAS_W]) + "}"
+        img.put(row_data, to=(0, y))
     return img
 
 
@@ -579,7 +574,8 @@ class App:
         self._code_text = tk.Text(
             code_frame, font=("Courier", 8), wrap="none",
             yscrollcommand=scrollbar.set, height=14,
-            state="disabled", bg="#F8F8F8"
+            state="disabled", bg="#1E1E1E", fg="#D4D4D4",
+            insertbackground="#D4D4D4", selectbackground="#264F78"
         )
         self._code_text.pack(side="left", fill="both", expand=True)
         scrollbar.config(command=self._code_text.yview)
