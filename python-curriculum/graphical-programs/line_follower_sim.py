@@ -622,7 +622,7 @@ class App:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.root.title("Line-Following Robot Simulator")
-        self.root.resizable(False, False)
+        self.root.resizable(True, True)
 
         # State
         self._running     = False
@@ -708,18 +708,17 @@ class App:
         bottom = tk.Frame(self.root)
         bottom.grid(row=1, column=1, sticky="ew", padx=(4, 8), pady=(0, 8))
 
-        tk.Button(bottom, text="▶  Start", width=8,
-                  command=self._start).grid(row=0, column=0, padx=2)
-        tk.Button(bottom, text="⏸  Pause", width=8,
-                  command=self._pause).grid(row=0, column=1, padx=2)
-        tk.Button(bottom, text="↺  Reset", width=8,
-                  command=self._reset).grid(row=0, column=2, padx=2)
+        self._toggle_btn = tk.Button(bottom, text="▶  Start", width=12, pady=6,
+                                      command=self._toggle)
+        self._toggle_btn.grid(row=0, column=0, padx=6)
+        tk.Button(bottom, text="↺  Reset", width=12, pady=6,
+                  command=self._reset).grid(row=0, column=1, padx=6)
 
-        tk.Label(bottom, text="  Path:").grid(row=0, column=3)
+        tk.Label(bottom, text="  Path:").grid(row=0, column=2)
         tk.Radiobutton(bottom, text="Oval", variable=self._path_type,
-                       value="ellipse", command=self._reset).grid(row=0, column=4)
+                       value="ellipse", command=self._reset).grid(row=0, column=3)
         tk.Radiobutton(bottom, text="Winding", variable=self._path_type,
-                       value="winding", command=self._reset).grid(row=0, column=5)
+                       value="winding", command=self._reset).grid(row=0, column=4)
 
         # Status bar at bottom of canvas area
         self._status_var = tk.StringVar(value="Press Start to begin.")
@@ -786,6 +785,8 @@ class App:
     def _reset(self):
         self._running = False
         self._motor_pair.stop()
+        if hasattr(self, '_toggle_btn'):
+            self._toggle_btn.config(text="▶  Start")
 
         # Build floor
         if self._path_type.get() == "ellipse":
@@ -824,16 +825,17 @@ class App:
         self._status_var.set("Press Start to begin. Use Oval or Winding path above.")
         self._hud_var.set("light: —\nerror: —\nsteering: —")
 
-    def _start(self):
-        if not self._running:
+    def _toggle(self):
+        if self._running:
+            self._running = False
+            self._motor_pair.stop()
+            self._toggle_btn.config(text="▶  Start")
+            self._status_var.set("Paused. Press Start to continue.")
+        else:
             self._running = True
+            self._toggle_btn.config(text="⏸  Pause")
             self._status_var.set("Running…")
             self._tick()
-
-    def _pause(self):
-        self._running = False
-        self._motor_pair.stop()
-        self._status_var.set("Paused. Press Start to continue.")
 
     # ── Simulation loop ───────────────────────────────────────────────────────
 
@@ -858,6 +860,7 @@ class App:
         if self._robot.lost:
             self._running = False
             self._motor_pair.stop()
+            self._toggle_btn.config(text="▶  Start")
             self._status_var.set("Robot lost the line and went off-canvas! Press Reset.")
             return
 
