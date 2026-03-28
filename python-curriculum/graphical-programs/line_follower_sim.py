@@ -26,8 +26,8 @@ from tkinter import font as tkfont
 import math
 
 # ── Configuration ─────────────────────────────────────────────────────────────
-CANVAS_W     = 700       # simulation canvas width  (pixels)
-CANVAS_H     = 450       # simulation canvas height (pixels)
+CANVAS_W     = 820       # simulation canvas width  (pixels)
+CANVAS_H     = 540       # simulation canvas height (pixels)
 LINE_WIDTH   = 20        # width of the black line  (pixels)
 SENSOR_OFFSET = 14       # how far ahead of center the sensor sits (pixels)
 ROBOT_W      = 18        # robot body width  (pixels)
@@ -534,7 +534,7 @@ class App:
         self._canvas.grid(row=0, column=0, rowspan=2, padx=(8, 4), pady=8)
 
         # ── Right panel ───────────────────────────────────────────────────────
-        right = tk.Frame(self.root, width=280)
+        right = tk.Frame(self.root, width=340)
         right.grid(row=0, column=1, sticky="nsew", padx=(4, 8), pady=8)
         right.grid_propagate(False)
 
@@ -550,7 +550,7 @@ class App:
 
         # Concept label
         self._concept_var = tk.StringVar()
-        tk.Label(right, textvariable=self._concept_var, wraplength=260,
+        tk.Label(right, textvariable=self._concept_var, wraplength=320,
                  justify="left", fg="#555555", font=("Helvetica", 8)).pack(anchor="w", pady=(0, 6))
 
         # Parameters frame
@@ -572,7 +572,7 @@ class App:
         scrollbar = tk.Scrollbar(code_frame)
         scrollbar.pack(side="right", fill="y")
         self._code_text = tk.Text(
-            code_frame, font=("Courier", 8), wrap="none",
+            code_frame, font=("Courier", 11), wrap="none",
             yscrollcommand=scrollbar.set, height=14,
             state="disabled", bg="#1E1E1E", fg="#D4D4D4",
             insertbackground="#D4D4D4", selectbackground="#264F78"
