@@ -506,6 +506,10 @@ class BracketSearchAlgorithm(Algorithm):
             'Growth Factor':  {'value': 1.5, 'min': 1.1, 'max': 3.0, 'step': 0.1},
         }
 
+    # How many consecutive white frames must occur before we declare the line lost.
+    # This prevents a single edge-grazing pixel from triggering a full stop.
+    WHITE_FRAMES_THRESHOLD = 4
+
     def reset(self):
         self._state        = self.FORWARD
         self._search_dir   = 1      # +1 = right, -1 = left; always start right
@@ -513,6 +517,7 @@ class BracketSearchAlgorithm(Algorithm):
         self._elapsed_ms   = 0.0    # time spent turning in current search leg
         self._turn_time_ms = 0.0    # recorded time to find black (used for T/2)
         self._recenter_ms  = 0.0    # time spent in RECENTERING so far
+        self._white_count  = 0      # consecutive white frames seen while FORWARD
 
     def step(self, color_sensor, motor_pair):
         black   = color_sensor.get_color() == 'black'
@@ -525,14 +530,19 @@ class BracketSearchAlgorithm(Algorithm):
         # ── FORWARD ───────────────────────────────────────────────────────────
         if self._state == self.FORWARD:
             if black:
+                self._white_count = 0              # reset edge-noise counter
                 motor_pair.move(0, speed)          # straight ahead
             else:
-                # Lost the line — stop, then start searching right
-                motor_pair.stop()
-                self._state      = self.SEARCHING
-                self._search_dir = 1               # always start right
-                self._window_ms  = init_w
-                self._elapsed_ms = 0.0
+                self._white_count += 1
+                motor_pair.move(0, speed)          # keep moving while counting
+                if self._white_count >= self.WHITE_FRAMES_THRESHOLD:
+                    # Confirmed line loss — stop, then start searching right
+                    motor_pair.stop()
+                    self._state      = self.SEARCHING
+                    self._search_dir = 1           # always start right
+                    self._window_ms  = init_w
+                    self._elapsed_ms = 0.0
+                    self._white_count = 0
 
         # ── SEARCHING ─────────────────────────────────────────────────────────
         elif self._state == self.SEARCHING:
@@ -577,10 +587,11 @@ class BracketSearchAlgorithm(Algorithm):
                 motor_pair.move(int(turn * self._search_dir), 0)
 
         return {
-            'state':   self._state,
-            'dir':     'R' if self._search_dir > 0 else 'L',
-            'elapsed': f"{self._elapsed_ms:.0f}ms",
-            'window':  f"{self._window_ms:.0f}ms",
+            'state':      self._state,
+            'dir':        'R' if self._search_dir > 0 else 'L',
+            'white_ct':   self._white_count,
+            'elapsed':    f"{self._elapsed_ms:.0f}ms",
+            'window':     f"{self._window_ms:.0f}ms",
         }
 
 
