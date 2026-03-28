@@ -24,8 +24,6 @@ ADDING YOUR OWN ALGORITHM:
 import tkinter as tk
 from tkinter import font as tkfont
 import math
-import struct
-import base64
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 CANVAS_W     = 700       # simulation canvas width  (pixels)
@@ -479,18 +477,22 @@ ALGORITHM_REGISTRY = [
 # ── Floor image helper ─────────────────────────────────────────────────────────
 
 def floor_map_to_photoimage(floor_map: bytearray) -> tk.PhotoImage:
-    """Convert a grayscale bytearray to a tkinter PhotoImage (no PIL needed)."""
-    # Build a PPM (Portable Pixmap) binary image in memory
-    header = f"P6\n{CANVAS_W} {CANVAS_H}\n255\n".encode()
-    # Grayscale → RGB by repeating each byte 3×
-    pixels = bytearray(3 * CANVAS_W * CANVAS_H)
-    for i, v in enumerate(floor_map):
-        pixels[i * 3]     = v
-        pixels[i * 3 + 1] = v
-        pixels[i * 3 + 2] = v
-    ppm = header + bytes(pixels)
-    b64 = base64.b64encode(ppm).decode()
-    return tk.PhotoImage(data=b64)
+    """Convert a grayscale bytearray to a tkinter PhotoImage (no PIL needed).
+    Uses PhotoImage.put() with rows of hex color strings — works on all platforms."""
+    img = tk.PhotoImage(width=CANVAS_W, height=CANVAS_H)
+    # Build each row as a space-separated list of #rrggbb hex colors.
+    # For grayscale, r=g=b=pixel value.
+    # We batch all rows in one put() call for performance.
+    rows = []
+    for y in range(CANVAS_H):
+        offset = y * CANVAS_W
+        row = " ".join(
+            f"#{v:02x}{v:02x}{v:02x}"
+            for v in floor_map[offset : offset + CANVAS_W]
+        )
+        rows.append("{" + row + "}")
+    img.put(" ".join(rows))
+    return img
 
 
 # ── Main Application ───────────────────────────────────────────────────────────
