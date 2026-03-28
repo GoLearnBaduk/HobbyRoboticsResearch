@@ -6,6 +6,12 @@ to figure out where the center is, then rotates back half that time to re-center
 This is more realistic than Bang-Bang or PID because it handles **complete line loss** —
 a common situation at intersections, sharp corners, or rough mat surfaces in competition.
 
+There are two versions:
+- **V1** — always searches right first; simple and effective when the robot consistently
+  drifts off one side
+- **V2** — starts right but doubles the search window and alternates direction if it
+  doesn't find the line quickly; handles drift in either direction
+
 ---
 
 ## The Core Idea
@@ -20,25 +26,25 @@ That's exactly what this robot does.
 
 ---
 
-## The Four States
+## The Four States (shared by both versions)
 
 ```
          sees white (fully off line)
   ┌──────────────────────────────────────┐
   │                                      ▼
   │                              ┌──────────────┐
-  │                              │  SEARCHING   │  turn right until black
+  │                              │  SEARCHING   │  turn until black
   │                              └──────────────┘
   │                                      │ sees black → start timer
   │                                      ▼
 ┌─────────┐   T/2 elapsed        ┌──────────────┐
-│ FORWARD │ ◄──────────────────  │  RECENTERING │  turn left for T/2
+│ FORWARD │ ◄──────────────────  │  RECENTERING │  turn back for T/2
 └─────────┘                      └──────────────┘
   │                                      ▲
   │ sees white                           │ sees white again → stop timer, T = crossing time
   ▼                                      │
   │                              ┌──────────────┐
-  └────────────────────────────► │   CROSSING   │  keep turning right, counting time
+  └────────────────────────────► │   CROSSING   │  keep turning, counting time
                                  └──────────────┘
 ```
 
@@ -47,19 +53,17 @@ Drive straight while the sensor reads black (or anything not completely white).
 The instant the sensor sees fully white — stop and enter SEARCHING.
 
 ### SEARCHING
-Stopped. Turn right in place until the sensor sees black.
-This means the right edge of the line has rotated under the sensor.
+Stopped. Turn until the sensor sees black.
 The moment black appears → start the crossing timer → enter CROSSING.
 
 ### CROSSING
-Keep turning right. Count the elapsed time.
-The sensor is now sweeping across the width of the line.
-The moment the sensor sees white again → the line has been fully crossed.
-Record `T` = time spent crossing. Compute `half_time = T / 2`.
-Enter RECENTERING turning left.
+Keep turning in the same direction. Count elapsed time.
+The sensor is sweeping across the width of the line.
+When the sensor sees white again → record `T` = time spent crossing.
+Compute `half_time = T / 2`. Enter RECENTERING turning the opposite direction.
 
 ### RECENTERING
-Turn left for exactly `half_time` milliseconds.
+Turn the opposite direction for exactly `half_time` milliseconds.
 This backs up halfway across the line — putting the sensor over the center.
 If white is seen unexpectedly (overshot), restart SEARCHING immediately.
 When the timer expires → enter FORWARD.
@@ -84,19 +88,38 @@ advance — it measures it dynamically every single crossing.
 
 ---
 
+## V1 vs. V2: The Difference
+
+| | V1 | V2 |
+|---|---|---|
+| Search direction | Always right | Right first, then alternates |
+| What happens if line not found | Keeps turning right forever | Flips direction and doubles the search window |
+| Search windows | Unlimited one-direction turn | 200ms → 400ms → 800ms → ... (R, L, R, L...) |
+| After recovering the line | Resets normally | Always restarts next search turning right |
+| Best for | Robot that consistently drifts one way | Robot that can drift either direction |
+
+**V1** is simpler and easier to understand. If your robot reliably drifts off the right
+side of the line, V1 is all you need.
+
+**V2** is more robust. If your robot sometimes drifts left and sometimes right — which
+happens on winding tracks or after sharp corners — V2 will find the line no matter
+which side it ended up on.
+
+---
+
 ## Parameters
 
 | Parameter | Description | Default |
 |---|---|---|
 | `Speed` | Forward driving speed | 28 |
 | `Turn Power` | Rotation power during all turns | 40 |
+| `Init Window` *(V2 only)* | First search window in milliseconds | 200 |
 
 **Tuning notes:**
-- **Turn Power too high** → the robot sweeps across the line in fewer ticks, making
-  T a very small number. The T/2 re-center has less precision.
-- **Turn Power too low** → the robot turns slowly and takes a long time to recover,
-  but the T measurement is more precise.
-- **Speed** only affects FORWARD. It does not affect the crossing measurement.
+- **Turn Power too high** → T is very small, T/2 re-center has less precision
+- **Turn Power too low** → slow recovery, but T measurement is more precise
+- **Init Window too small (V2)** → robot flips direction too quickly, wastes time
+- **Init Window too large (V2)** → robot overshoots before trying the other direction
 
 ---
 
@@ -109,11 +132,8 @@ advance — it measures it dynamically every single crossing.
 | **Measuring with time** | Using elapsed milliseconds as a proxy for physical distance |
 | **Symmetry** | T/2 puts the sensor at the midpoint of a symmetric crossing |
 | **Edge case handling** | If white appears during RECENTERING, the robot overshot — restart |
+| **Exponential backoff** *(V2)* | Doubling the search window is the same pattern used in network retry logic |
 | **Variables tracking history** | `_crossing_ms` and `_half_time` persist between states |
-
-The key insight students should take away: **you can measure physical distance indirectly
-using time and speed**. This principle appears everywhere in robotics — calculating how
-far a robot has traveled, how far it has turned, and where it is on a map.
 
 ---
 
@@ -128,109 +148,182 @@ timed actions — is the same pattern used to organize an entire FLL autonomous 
 Each mission "step" (drive to zone A, pick up block, navigate to zone B) is a state.
 Learning to write this algorithm is learning how to write mission code.
 
-The Spike Prime Python API uses this same approach. A real robot version looks nearly
-identical to the simulator code, with just the import line changed:
+---
+
+## Spike Prime Python Code
+
+Both versions below run directly on a real Lego Spike Prime robot.
+Adjust the port letters to match your hardware (`'A'`, `'B'`, `'C'`, etc.).
+
+### V1 — Bracket Search (always turns right first)
 
 ```python
-# Simulator version (runs in line_follower_sim.py):
-# ColorSensor and MotorPair are provided automatically
-
-# Real Lego Spike Prime version:
 from spike import ColorSensor, MotorPair
 import time
 
-sensor = ColorSensor('A')
-motors = MotorPair('B', 'C')
+sensor = ColorSensor('A')   # adjust port
+motors = MotorPair('B', 'C')  # adjust ports
 
-# Then the step() logic runs inside a while True loop:
+SPEED      = 28
+TURN_POWER = 40
+TICK_S     = 0.033   # ~30 fps, matches simulator
+
+# States
+FORWARD     = "forward"
+SEARCHING   = "searching"
+CROSSING    = "crossing"
+RECENTERING = "recentering"
+
+state       = FORWARD
+crossing_ms = 0.0
+recenter_ms = 0.0
+half_time   = 0.0
+
 while True:
-    light = sensor.get_reflected_light_intensity()
-    # ... same state machine code ...
-    time.sleep(0.033)
+    light    = sensor.get_reflected_light_intensity()
+    is_white = light > 70
+    is_black = light < 30
+    dt_ms    = TICK_S * 1000
+
+    if state == FORWARD:
+        if not is_white:
+            motors.move(0, SPEED)
+        else:
+            motors.stop()
+            state = SEARCHING
+
+    elif state == SEARCHING:
+        if is_black:
+            crossing_ms = 0.0
+            state       = CROSSING
+            motors.move(TURN_POWER, 0)
+        else:
+            motors.move(TURN_POWER, 0)
+
+    elif state == CROSSING:
+        crossing_ms += dt_ms
+        if is_white:
+            half_time   = crossing_ms / 2.0
+            recenter_ms = 0.0
+            state       = RECENTERING
+            motors.move(-TURN_POWER, 0)
+        else:
+            motors.move(TURN_POWER, 0)
+
+    elif state == RECENTERING:
+        recenter_ms += dt_ms
+        if is_white:
+            state = SEARCHING
+            motors.move(TURN_POWER, 0)
+        elif recenter_ms >= half_time:
+            state = FORWARD
+            motors.move(0, SPEED)
+        else:
+            motors.move(-TURN_POWER, 0)
+
+    time.sleep(TICK_S)
 ```
 
 ---
 
-## Algorithm Code
+### V2 — Bracket Search with Adaptive Search
 
 ```python
-class BracketSearchAlgorithm(Algorithm):
-    NAME    = "Bracket Search"
-    CONCEPT = "State machine — uses crossing time to estimate line center."
+from spike import ColorSensor, MotorPair
+import time
 
-    FORWARD     = "forward"
-    SEARCHING   = "searching"
-    CROSSING    = "crossing"
-    RECENTERING = "recentering"
+sensor = ColorSensor('A')     # adjust port
+motors = MotorPair('B', 'C')  # adjust ports
 
-    def __init__(self):
-        super().__init__()
-        self.params = {
-            'Speed':      {'value': 28, 'min': 5,  'max': 60,  'step': 5},
-            'Turn Power': {'value': 40, 'min': 10, 'max': 100, 'step': 5},
-        }
+SPEED          = 28
+TURN_POWER     = 40
+INIT_WINDOW_MS = 200    # first search window; doubles each time
+TICK_S         = 0.033
 
-    def reset(self):
-        self._state       = self.FORWARD
-        self._crossing_ms = 0.0   # timer: how long we've been crossing the line
-        self._recenter_ms = 0.0   # timer: how long we've been recentering
-        self._half_time   = 0.0   # T/2 — target recentering duration
+# States
+FORWARD     = "forward"
+SEARCHING   = "searching"
+CROSSING    = "crossing"
+RECENTERING = "recentering"
 
-    def step(self, color_sensor, motor_pair):
-        light    = color_sensor.get_reflected_light_intensity()
-        is_white = light > 70    # completely off the line
-        is_black = light < 30    # clearly on the line
+state        = FORWARD
+search_dir   = 1       # +1 = right, -1 = left; always starts right
+window_ms    = 0.0
+elapsed_ms   = 0.0
+crossing_ms  = 0.0
+recenter_ms  = 0.0
+half_time    = 0.0
 
-        speed = self.params['Speed']['value']
-        turn  = self.params['Turn Power']['value']
-        dt_ms = TICK_MS          # milliseconds per simulation tick
+while True:
+    light    = sensor.get_reflected_light_intensity()
+    is_white = light > 70
+    is_black = light < 30
+    dt_ms    = TICK_S * 1000
 
-        if self._state == self.FORWARD:
-            if not is_white:
-                motor_pair.move(0, speed)       # still on black — go forward
-            else:
-                motor_pair.stop()               # fell off — stop and search
-                self._state = self.SEARCHING
+    if state == FORWARD:
+        if not is_white:
+            motors.move(0, SPEED)
+        else:
+            motors.stop()
+            state      = SEARCHING
+            search_dir = 1               # always start right
+            window_ms  = INIT_WINDOW_MS
+            elapsed_ms = 0.0
 
-        elif self._state == self.SEARCHING:
-            if is_black:
-                self._crossing_ms = 0.0         # found the edge — start timer
-                self._state       = self.CROSSING
-                motor_pair.move(turn, 0)        # keep turning right
-            else:
-                motor_pair.move(turn, 0)        # still on white — keep turning
+    elif state == SEARCHING:
+        elapsed_ms += dt_ms
+        if is_black:
+            crossing_ms = 0.0
+            state       = CROSSING
+            motors.move(int(TURN_POWER * search_dir), 0)
+        elif elapsed_ms >= window_ms:
+            search_dir *= -1             # flip direction
+            window_ms  *= 2              # double the window
+            elapsed_ms  = 0.0
+            motors.move(int(TURN_POWER * search_dir), 0)
+        else:
+            motors.move(int(TURN_POWER * search_dir), 0)
 
-        elif self._state == self.CROSSING:
-            self._crossing_ms += dt_ms
-            if is_white:
-                # Crossed the full line — T/2 is the center
-                self._half_time   = self._crossing_ms / 2.0
-                self._recenter_ms = 0.0
-                self._state       = self.RECENTERING
-                motor_pair.move(-turn, 0)       # turn back left
-            else:
-                motor_pair.move(turn, 0)        # still crossing — keep going
+    elif state == CROSSING:
+        crossing_ms += dt_ms
+        if is_white:
+            half_time   = crossing_ms / 2.0
+            recenter_ms = 0.0
+            state       = RECENTERING
+            motors.move(-int(TURN_POWER * search_dir), 0)
+        else:
+            motors.move(int(TURN_POWER * search_dir), 0)
 
-        elif self._state == self.RECENTERING:
-            self._recenter_ms += dt_ms
-            if is_white:
-                # Overshot — went off the other side; search again
-                self._state = self.SEARCHING
-                motor_pair.move(turn, 0)
-            elif self._recenter_ms >= self._half_time:
-                self._state = self.FORWARD      # centered — go!
-                motor_pair.move(0, speed)
-            else:
-                motor_pair.move(-turn, 0)       # keep turning left
+    elif state == RECENTERING:
+        recenter_ms += dt_ms
+        if is_white:
+            motors.stop()
+            state      = SEARCHING
+            search_dir = 1               # reset to right-first
+            window_ms  = INIT_WINDOW_MS
+            elapsed_ms = 0.0
+        elif recenter_ms >= half_time:
+            state = FORWARD
+            motors.move(0, SPEED)
+        else:
+            motors.move(-int(TURN_POWER * search_dir), 0)
 
-        return {
-            'state':    self._state,
-            'light':    light,
-            'cross_ms': f"{self._crossing_ms:.0f}",
-            'half_ms':  f"{self._half_time:.0f}",
-            'rectr_ms': f"{self._recenter_ms:.0f}",
-        }
+    time.sleep(TICK_S)
 ```
+
+---
+
+## Transferring from Simulator to Real Robot
+
+The only differences between the simulator code and the Spike Prime code above are:
+
+1. `from spike import ColorSensor, MotorPair` replaces the simulator's built-in classes
+2. `TICK_MS` (simulator constant) becomes `TICK_S * 1000` where `TICK_S = 0.033`
+3. The `step()` method body becomes a `while True:` loop with `time.sleep(TICK_S)` at the end
+4. Parameters (`Speed`, `Turn Power`) become plain constants at the top
+
+Start with the same values you tuned in the simulator. On a real robot you may need to
+adjust `TURN_POWER` slightly — physical friction and surface grip differ from the simulation.
 
 ---
 
@@ -251,19 +344,17 @@ Then run the simulator and watch the HUD — does your diagram match what you se
 - Set Turn Power to 15. What changes?
 - What is the trade-off between a fast turn and an accurate T measurement?
 
-### Exercise 4 — Winding Track Challenge
-- Run the Winding track. Does the robot complete a full lap?
-- If it gets stuck, which state does it get stuck in?
-- Adjust Turn Power and Speed until it completes the winding track reliably.
+### Exercise 4 — V1 vs. V2 Comparison
+- Run both algorithms on the Winding track. Does one complete laps more reliably?
+- Force V1 to fail: find a curve where the robot drifts left and gets lost.
+  Does V2 recover where V1 doesn't?
+- What is the cost of V2's extra complexity?
 
-### Exercise 5 — Extend It
-The robot always turns right first when it loses the line. This works if the robot
-consistently drifts off the same side, but not if it can drift either way.
-
-Modify the algorithm to **remember which side the robot last fell off**, and search
-that direction first next time. You'll need one extra variable in `reset()`.
+### Exercise 5 — Init Window Tuning (V2)
+- Set Init Window to 50ms. What happens on the Winding track?
+- Set Init Window to 400ms. How does recovery behavior change?
+- What is the right value for your track?
 
 ### Exercise 6 — Transfer to a Real Robot
-On a real Spike Prime robot, replace the import at the top and wrap the `step()` body
-in a `while True:` loop. The `TICK_MS` constant becomes a `time.sleep(0.033)` call.
-Try it on a real mat — how do your simulator Turn Power values compare to the robot?
+Replace the import at the top of either Spike Prime code block with your actual port
+letters and run it on a real mat. How do your simulator Turn Power values compare?
