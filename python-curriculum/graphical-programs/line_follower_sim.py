@@ -587,10 +587,23 @@ class BracketSearchAlgorithm(Algorithm):
         }
 
 
+class BracketSearchV2Algorithm(BracketSearchAlgorithm):
+    """
+    Bracket Search V2 — experimental copy for iterating on fixes.
+
+    Starts as an exact copy of BracketSearchAlgorithm.
+    Make changes here to experiment without breaking the original.
+    """
+    NAME        = "Bracket Search V2"
+    DESCRIPTION = "Experimental version of Bracket Search for testing fixes."
+    CONCEPT     = "State machine — uses crossing time to estimate line center (V2)."
+
+
 # ── Algorithm Registry ─────────────────────────────────────────────────────────
 # Add your own algorithm class here to make it appear in the UI.
 ALGORITHM_REGISTRY = [
     BracketSearchAlgorithm,
+    BracketSearchV2Algorithm,
     BangBangAlgorithm,
     ProportionalAlgorithm,
     PDAlgorithm,
