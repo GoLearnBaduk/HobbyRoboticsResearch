@@ -28,7 +28,7 @@ import math
 # ── Configuration ─────────────────────────────────────────────────────────────
 CANVAS_W     = 820       # simulation canvas width  (pixels)
 CANVAS_H     = 540       # simulation canvas height (pixels)
-LINE_WIDTH   = 12        # width of the black line  (pixels)
+LINE_WIDTH   = 20        # width of the black line  (pixels)
 SENSOR_OFFSET = 22       # how far ahead of center the sensor sits (pixels)
 ROBOT_W      = 30        # robot body width  (pixels)
 ROBOT_H      = 44        # robot body length (pixels)
@@ -176,8 +176,13 @@ class ColorSensor:
         return int(avg / 255 * 100)
 
     def get_color(self) -> str:
-        """Returns 'black' or 'white'. Useful for simple on/off algorithms."""
-        return 'black' if self.get_reflected_light_intensity() < 50 else 'white'
+        """
+        Returns 'black' or 'white'.
+        Uses a threshold of 30 (not 50) so the robot must be clearly over the
+        line — not just grazing the edge — to read as black. This prevents the
+        robot from flickering between states while riding the line edge.
+        """
+        return 'black' if self.get_reflected_light_intensity() < 30 else 'white'
 
 
 class MotorPair:
@@ -496,7 +501,7 @@ class BracketSearchAlgorithm(Algorithm):
         super().__init__()
         self.params = {
             'Speed':          {'value': 28,  'min': 5,   'max': 60,  'step': 5},
-            'Turn Power':     {'value': 60,  'min': 20,  'max': 100, 'step': 5},
+            'Turn Power':     {'value': 30,  'min': 10,  'max': 100, 'step': 5},
             'Init Window ms': {'value': 200, 'min': 50,  'max': 600, 'step': 25},
             'Growth Factor':  {'value': 1.5, 'min': 1.1, 'max': 3.0, 'step': 0.1},
         }
