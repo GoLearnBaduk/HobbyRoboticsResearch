@@ -28,7 +28,7 @@ import math
 # ── Configuration ─────────────────────────────────────────────────────────────
 CANVAS_W     = 820       # simulation canvas width  (pixels)
 CANVAS_H     = 540       # simulation canvas height (pixels)
-LINE_WIDTH   = 20        # width of the black line  (pixels)
+LINE_WIDTH   = 12        # width of the black line  (pixels)
 SENSOR_OFFSET = 22       # how far ahead of center the sensor sits (pixels)
 ROBOT_W      = 30        # robot body width  (pixels)
 ROBOT_H      = 44        # robot body length (pixels)
@@ -464,9 +464,125 @@ class CenterFollowAlgorithm(Algorithm):
         }
 
 
+class BracketSearchAlgorithm(Algorithm):
+    """
+    Bracket Search: a state-machine algorithm that handles complete line loss.
+
+    Instead of continuously tracking the line edge, this robot drives forward
+    until it loses the line entirely, then uses timed turns to bracket and
+    re-find it.
+
+    States:
+      FORWARD     — driving straight on black
+      SEARCHING   — stopped, turning right (then left, then right...) looking for black
+      RECENTERING — found black; turning back opposite for T/2 to re-center
+      VERIFY      — moved forward one tick; check we're still on black
+
+    When the search window expires without finding black, the direction flips and
+    the window grows by the Growth Factor (linear growth, e.g. 200 → 300 → 450ms).
+    The robot always starts searching RIGHT.
+    """
+    NAME        = "Bracket Search"
+    DESCRIPTION = "Stop, search right/left with growing windows, re-center by T/2."
+    CONCEPT     = "State machine with timed search and proportional re-centering."
+
+    # State constants
+    FORWARD     = "forward"
+    SEARCHING   = "searching"
+    RECENTERING = "recentering"
+    VERIFY      = "verify"
+
+    def __init__(self):
+        super().__init__()
+        self.params = {
+            'Speed':          {'value': 28,  'min': 5,   'max': 60,  'step': 5},
+            'Turn Power':     {'value': 60,  'min': 20,  'max': 100, 'step': 5},
+            'Init Window ms': {'value': 200, 'min': 50,  'max': 600, 'step': 25},
+            'Growth Factor':  {'value': 1.5, 'min': 1.1, 'max': 3.0, 'step': 0.1},
+        }
+
+    def reset(self):
+        self._state        = self.FORWARD
+        self._search_dir   = 1      # +1 = right, -1 = left; always start right
+        self._window_ms    = 0.0    # current search window duration (ms)
+        self._elapsed_ms   = 0.0    # time spent turning in current search leg
+        self._turn_time_ms = 0.0    # recorded time to find black (used for T/2)
+        self._recenter_ms  = 0.0    # time spent in RECENTERING so far
+
+    def step(self, color_sensor, motor_pair):
+        black   = color_sensor.get_color() == 'black'
+        speed   = self.params['Speed']['value']
+        turn    = self.params['Turn Power']['value']
+        init_w  = self.params['Init Window ms']['value']
+        growth  = self.params['Growth Factor']['value']
+        dt_ms   = TICK_MS   # milliseconds per simulation tick
+
+        # ── FORWARD ───────────────────────────────────────────────────────────
+        if self._state == self.FORWARD:
+            if black:
+                motor_pair.move(0, speed)          # straight ahead
+            else:
+                # Lost the line — stop, then start searching right
+                motor_pair.stop()
+                self._state      = self.SEARCHING
+                self._search_dir = 1               # always start right
+                self._window_ms  = init_w
+                self._elapsed_ms = 0.0
+
+        # ── SEARCHING ─────────────────────────────────────────────────────────
+        elif self._state == self.SEARCHING:
+            self._elapsed_ms += dt_ms
+            if black:
+                # Found the line — record how long it took, switch to recentering
+                self._turn_time_ms = self._elapsed_ms
+                self._recenter_ms  = 0.0
+                self._state        = self.RECENTERING
+                # Immediately command opposite turn for recentering
+                motor_pair.move(-int(turn * self._search_dir), speed // 2)
+            elif self._elapsed_ms >= self._window_ms:
+                # Search window expired — flip direction, grow window, reset timer
+                self._search_dir *= -1
+                self._window_ms  *= growth
+                self._elapsed_ms  = 0.0
+                motor_pair.move(int(turn * self._search_dir), 0)  # turn in place
+            else:
+                motor_pair.move(int(turn * self._search_dir), 0)  # turn in place
+
+        # ── RECENTERING ───────────────────────────────────────────────────────
+        elif self._state == self.RECENTERING:
+            self._recenter_ms += dt_ms
+            if self._recenter_ms >= self._turn_time_ms / 2:
+                # Done recentering — move forward and verify
+                self._state = self.VERIFY
+                motor_pair.move(0, speed)
+            else:
+                motor_pair.move(-int(turn * self._search_dir), speed // 2)
+
+        # ── VERIFY ────────────────────────────────────────────────────────────
+        elif self._state == self.VERIFY:
+            if black:
+                # Successfully recentered — resume forward
+                self._state = self.FORWARD
+                motor_pair.move(0, speed)
+            else:
+                # Timing was off — restart search from current direction
+                self._state      = self.SEARCHING
+                self._window_ms  = init_w
+                self._elapsed_ms = 0.0
+                motor_pair.move(int(turn * self._search_dir), 0)
+
+        return {
+            'state':   self._state,
+            'dir':     'R' if self._search_dir > 0 else 'L',
+            'elapsed': f"{self._elapsed_ms:.0f}ms",
+            'window':  f"{self._window_ms:.0f}ms",
+        }
+
+
 # ── Algorithm Registry ─────────────────────────────────────────────────────────
 # Add your own algorithm class here to make it appear in the UI.
 ALGORITHM_REGISTRY = [
+    BracketSearchAlgorithm,
     BangBangAlgorithm,
     ProportionalAlgorithm,
     PDAlgorithm,

@@ -51,7 +51,8 @@ Robot drives straight at a fixed speed. The sensor reads black.
 Every tick, if the sensor goes white → transition to SEARCHING.
 
 **SEARCHING**
-Robot has lost the line. It turns in one direction (starting right) and counts time.
+Robot has lost the line. It first stops completely, then turns in place (starting right)
+and counts time.
 
 - If it finds black before the search window expires:
   → record the elapsed turn time as `T`
@@ -176,7 +177,8 @@ class BracketSearchAlgorithm(Algorithm):
                 self._search_dir = 1
                 self._window_ms  = init_win
                 self._elapsed_ms = 0
-                motor_pair.move(turn * self._search_dir, speed // 2)
+                motor_pair.stop()                        # stop before turning
+                self._state      = self.SEARCHING
 
         elif self._state == self.SEARCHING:
             self._elapsed_ms += dt_ms
