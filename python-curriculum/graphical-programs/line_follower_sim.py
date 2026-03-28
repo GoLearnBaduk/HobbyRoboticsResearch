@@ -471,127 +471,119 @@ class CenterFollowAlgorithm(Algorithm):
 
 class BracketSearchAlgorithm(Algorithm):
     """
-    Bracket Search: a state-machine algorithm that handles complete line loss.
+    Bracket Search — cross-timing algorithm.
 
-    Instead of continuously tracking the line edge, this robot drives forward
-    until it loses the line entirely, then uses timed turns to bracket and
-    re-find it.
+    The robot uses the time it takes to rotate across the line to figure out
+    where the center is, then rotates back half that time to re-center.
 
     States:
-      FORWARD     — driving straight on black
-      SEARCHING   — stopped, turning right (then left, then right...) looking for black
-      RECENTERING — found black; turning back opposite for T/2 to re-center
-      VERIFY      — moved forward one tick; check we're still on black
+      FORWARD     — driving straight while sensor sees black
+      SEARCHING   — saw white; turning right until black appears; start timer
+      CROSSING    — saw black while turning; keep turning until white appears again;
+                    stop timer → T = time spent crossing the line
+      RECENTERING — turn opposite direction for T/2, watching for unexpected white
+      (then back to FORWARD)
 
-    When the search window expires without finding black, the direction flips and
-    the window grows by the Growth Factor (linear growth, e.g. 200 → 300 → 450ms).
-    The robot always starts searching RIGHT.
+    The robot always turns right first when it loses the line.
     """
     NAME        = "Bracket Search"
-    DESCRIPTION = "Stop, search right/left with growing windows, re-center by T/2."
-    CONCEPT     = "State machine with timed search and proportional re-centering."
+    DESCRIPTION = "Time the crossing of the line, re-center by turning back T/2."
+    CONCEPT     = "State machine — uses crossing time to estimate line center."
 
-    # State constants
     FORWARD     = "forward"
     SEARCHING   = "searching"
+    CROSSING    = "crossing"
     RECENTERING = "recentering"
-    VERIFY      = "verify"
 
     def __init__(self):
         super().__init__()
         self.params = {
-            'Speed':          {'value': 28,  'min': 5,   'max': 60,  'step': 5},
-            'Turn Power':     {'value': 30,  'min': 10,  'max': 100, 'step': 5},
-            'Init Window ms': {'value': 200, 'min': 50,  'max': 600, 'step': 25},
-            'Growth Factor':  {'value': 1.5, 'min': 1.1, 'max': 3.0, 'step': 0.1},
+            'Speed':      {'value': 28, 'min': 5,  'max': 60,  'step': 5},
+            'Turn Power': {'value': 40, 'min': 10, 'max': 100, 'step': 5},
         }
 
-    # How many consecutive white frames must occur before we declare the line lost.
-    # This prevents a single edge-grazing pixel from triggering a full stop.
-    WHITE_FRAMES_THRESHOLD = 4
-
     def reset(self):
-        self._state        = self.FORWARD
-        self._search_dir   = 1      # +1 = right, -1 = left; always start right
-        self._window_ms    = 0.0    # current search window duration (ms)
-        self._elapsed_ms   = 0.0    # time spent turning in current search leg
-        self._turn_time_ms = 0.0    # recorded time to find black (used for T/2)
-        self._recenter_ms  = 0.0    # time spent in RECENTERING so far
-        self._white_count  = 0      # consecutive white frames seen while FORWARD
+        self._state       = self.FORWARD
+        self._crossing_ms = 0.0   # timer: how long we've been crossing the line
+        self._recenter_ms = 0.0   # timer: how long we've been recentering
+        self._half_time   = 0.0   # T/2 — target recentering duration
 
     def step(self, color_sensor, motor_pair):
-        black   = color_sensor.get_color() == 'black'
-        speed   = self.params['Speed']['value']
-        turn    = self.params['Turn Power']['value']
-        init_w  = self.params['Init Window ms']['value']
-        growth  = self.params['Growth Factor']['value']
-        dt_ms   = TICK_MS   # milliseconds per simulation tick
+        light   = color_sensor.get_reflected_light_intensity()
+        # "completely white" means clearly off the line (> 70)
+        # "clearly black" means clearly on the line (< 30)
+        is_white = light > 70
+        is_black = light < 30
+
+        speed = self.params['Speed']['value']
+        turn  = self.params['Turn Power']['value']
+        dt_ms = TICK_MS
+
+        prev_state = self._state
 
         # ── FORWARD ───────────────────────────────────────────────────────────
+        # Drive straight while on the line.
+        # The moment we see completely white, stop and start turning right.
         if self._state == self.FORWARD:
-            if black:
-                self._white_count = 0              # reset edge-noise counter
-                motor_pair.move(0, speed)          # straight ahead
+            if not is_white:
+                motor_pair.move(0, speed)           # still on black (or edge) — go
             else:
-                self._white_count += 1
-                motor_pair.move(0, speed)          # keep moving while counting
-                if self._white_count >= self.WHITE_FRAMES_THRESHOLD:
-                    # Confirmed line loss — stop, then start searching right
-                    motor_pair.stop()
-                    self._state      = self.SEARCHING
-                    self._search_dir = 1           # always start right
-                    self._window_ms  = init_w
-                    self._elapsed_ms = 0.0
-                    self._white_count = 0
+                motor_pair.stop()
+                self._state = self.SEARCHING
 
         # ── SEARCHING ─────────────────────────────────────────────────────────
+        # We're on white. Turn right until we see black.
+        # The moment we hit black, start the crossing timer.
         elif self._state == self.SEARCHING:
-            self._elapsed_ms += dt_ms
-            if black:
-                # Found the line — record how long it took, switch to recentering
-                self._turn_time_ms = self._elapsed_ms
-                self._recenter_ms  = 0.0
-                self._state        = self.RECENTERING
-                # Immediately command opposite turn for recentering
-                motor_pair.move(-int(turn * self._search_dir), speed // 2)
-            elif self._elapsed_ms >= self._window_ms:
-                # Search window expired — flip direction, grow window, reset timer
-                self._search_dir *= -1
-                self._window_ms  *= growth
-                self._elapsed_ms  = 0.0
-                motor_pair.move(int(turn * self._search_dir), 0)  # turn in place
+            if is_black:
+                self._crossing_ms = 0.0
+                self._state       = self.CROSSING
+                motor_pair.move(turn, 0)            # keep turning right, start timing
             else:
-                motor_pair.move(int(turn * self._search_dir), 0)  # turn in place
+                motor_pair.move(turn, 0)            # turn right in place
+
+        # ── CROSSING ──────────────────────────────────────────────────────────
+        # We're rotating across the black line. Keep turning right and count time.
+        # The moment we see white again, we've crossed the full line width.
+        # T/2 is how far back we need to turn to reach the center.
+        elif self._state == self.CROSSING:
+            self._crossing_ms += dt_ms
+            if is_white:
+                # Finished crossing — compute half-time and start recentering left
+                self._half_time   = self._crossing_ms / 2.0
+                self._recenter_ms = 0.0
+                self._state       = self.RECENTERING
+                motor_pair.move(-turn, 0)           # turn left (opposite)
+            else:
+                motor_pair.move(turn, 0)            # still crossing — keep turning
 
         # ── RECENTERING ───────────────────────────────────────────────────────
+        # Turn left for T/2. If we see white unexpectedly, something is wrong —
+        # stop and restart from SEARCHING.
+        # When time is up, go forward.
         elif self._state == self.RECENTERING:
             self._recenter_ms += dt_ms
-            if self._recenter_ms >= self._turn_time_ms / 2:
-                # Done recentering — move forward and verify
-                self._state = self.VERIFY
-                motor_pair.move(0, speed)
-            else:
-                motor_pair.move(-int(turn * self._search_dir), speed // 2)
-
-        # ── VERIFY ────────────────────────────────────────────────────────────
-        elif self._state == self.VERIFY:
-            if black:
-                # Successfully recentered — resume forward
+            if is_white:
+                # Overshot — went off the other side; restart search
+                self._state = self.SEARCHING
+                motor_pair.move(turn, 0)
+            elif self._recenter_ms >= self._half_time:
+                # Done recentering — resume forward
                 self._state = self.FORWARD
                 motor_pair.move(0, speed)
             else:
-                # Timing was off — restart search from current direction
-                self._state      = self.SEARCHING
-                self._window_ms  = init_w
-                self._elapsed_ms = 0.0
-                motor_pair.move(int(turn * self._search_dir), 0)
+                motor_pair.move(-turn, 0)           # keep turning left
+
+        if self._state != prev_state:
+            print(f"[STATE] {prev_state} → {self._state}  "
+                  f"light={light}  cross={self._crossing_ms:.0f}ms  half={self._half_time:.0f}ms")
 
         return {
-            'state':      self._state,
-            'dir':        'R' if self._search_dir > 0 else 'L',
-            'white_ct':   self._white_count,
-            'elapsed':    f"{self._elapsed_ms:.0f}ms",
-            'window':     f"{self._window_ms:.0f}ms",
+            'state':    self._state,
+            'light':    light,
+            'cross_ms': f"{self._crossing_ms:.0f}",
+            'half_ms':  f"{self._half_time:.0f}",
+            'rectr_ms': f"{self._recenter_ms:.0f}",
         }
 
 
